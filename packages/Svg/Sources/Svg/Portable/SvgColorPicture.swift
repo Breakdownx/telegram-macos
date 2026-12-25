@@ -217,9 +217,12 @@ struct SvgPainter {
         let look = spot.look, tolerance = Self.tolerance / spot.matrix.scale, lines = lines(paths, tolerance: tolerance, workOfAPoint: box == nil ? 16 : 2)
         for ink in inks {
             guard let shade = shade(ink.paint, opacity: ink.opacity * spot.opacity, spot, box.map { [$0] } ?? paths) else { continue }
-            var polygons = ink.isStroke ? strokes(lines, look, tolerance: tolerance) : lines.map(\.points)
-            for index in polygons.indices { for corner in polygons[index].indices { polygons[index][corner] = spot.matrix.moved(polygons[index][corner]) } }
-            canvas.paint(polygons, isEvenOdd: !ink.isStroke && box == nil && (spot.isClip ? look.clipsEvenOdd : look.isEvenOdd), shade, inside: spot.mask)
+            if ink.isStroke {
+                let outline = SvgOutline(width: Double(look.width), miterLimit: Double(look.miterLimit), cap: look.cap, join: look.join)
+                canvas.paintStrokes(look.dashes.isEmpty ? lines : dashes(lines, look), outline, tolerance: tolerance, matrix: spot.matrix, shade, inside: spot.mask)
+            } else {
+                canvas.paintSubpaths(lines, matrix: spot.matrix, isEvenOdd: box == nil && (spot.isClip ? look.clipsEvenOdd : look.isEvenOdd), shade, inside: spot.mask)
+            }
         }
     }
 
@@ -357,11 +360,6 @@ struct SvgPainter {
             line.isClosed = path.isClosed
             return line
         }
-    }
-
-    private func strokes(_ lines: [SvgSubpath], _ look: SvgLook, tolerance: Double) -> [[SvgPoint]] {
-        let outline = SvgOutline(width: Double(look.width), miterLimit: Double(look.miterLimit), cap: look.cap, join: look.join)
-        return canvas.pieces(of: look.dashes.isEmpty ? lines : dashes(lines, look), outline, tolerance: tolerance) ?? []
     }
 
     private func dashes(_ lines: [SvgSubpath], _ look: SvgLook) -> [SvgSubpath] {

@@ -253,7 +253,41 @@ final class SvgTests: XCTestCase {
         XCTAssertTrue(SvgWorkingMemoryLimitExceeded())
     }
 
+    func testMarkupAttributesAndHexColorsFollowFastPaths() throws {
+        let root = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\">"
+        let manyAttrs = (0 ..< 20).map { " a\($0)=\"v\($0)\"" }.joined()
+        XCTAssertNotNil(createSvgImage(Data("\(root)<g\(manyAttrs)/></svg>".utf8), CGSize(width: 10, height: 10), nil, nil, 1, false))
+        XCTAssertNil(createSvgImage(Data("\(root)<g\(manyAttrs) a0=\"dup\"/></svg>".utf8), CGSize(width: 10, height: 10), nil, nil, 1, false))
+        XCTAssertNil(createSvgImage(Data("\(root)<g\(manyAttrs) a19=\"dup\"/></svg>".utf8), CGSize(width: 10, height: 10), nil, nil, 1, false))
+        XCTAssertNil(createSvgImage(Data("\(root)<g a=\"x\u{7}y\"/></svg>".utf8), CGSize(width: 10, height: 10), nil, nil, 1, false))
+        XCTAssertEqual(svgTint(Array("#f0a".utf8)[...]), SvgTint(170 / 255, 0, 1, 1))
+        XCTAssertEqual(svgTint(Array("#f0a8".utf8)[...]), SvgTint(170 / 255, 0, 1, 136 / 255))
+        XCTAssertEqual(svgTint(Array("#123456".utf8)[...]), SvgTint(86 / 255, 52 / 255, 18 / 255, 1))
+        XCTAssertEqual(svgTint(Array("#12345680".utf8)[...]), SvgTint(86 / 255, 52 / 255, 18 / 255, 128 / 255))
+        XCTAssertNil(svgTint(Array("#12".utf8)[...]))
+        XCTAssertNil(svgTint(Array("#12345".utf8)[...]))
+        XCTAssertNil(svgTint(Array("#12345g".utf8)[...]))
+        XCTAssertNil(svgTint(Array("#123456789".utf8)[...]))
+    }
+
     #if !canImport(PlatformRasterMac)
+    func testNarrowVerticalAndDenseComplexPathsKeepExactArea() throws {
+        func area(_ body: String, size: Int = 20) throws -> Double {
+            try alpha(createSvgImageNano(svg(body, "viewBox=\"0 0 \(size) \(size)\""), CGSize(width: size, height: size), nil)).reduce(0) { $0 + Double($1) / 255 }
+        }
+        for (x, width) in [(2.25, 0.5), (2.0, 1.0), (2.25, 1.0), (2.25, 1.5), (2.5, 1.25), (2.25, 2.5), (-0.5, 2.0), (18.5, 3.0)] {
+            let clipped = max(0, min(20, x + width)) - max(0, min(20, x))
+            XCTAssertEqual(try area("<rect x=\"\(x)\" y=\"2\" width=\"\(width)\" height=\"10\"/>"), clipped * 10, accuracy: 0.08, "\(x) \(width)")
+        }
+        let slantedWide = "<polygon points=\"-2,1 22,1 24,18 -4,18\"/>"
+        XCTAssertEqual(try area(slantedWide), 20 * 17, accuracy: 0.2)
+        let zigzag = (0 ..< 10).map { i in "L\(2 + i * 2) \(i % 2 == 0 ? 16 : 4)" }.joined(separator: " ")
+        let denseStroke = "<path d=\"M2 4 \(zigzag)\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+        let denseArea = try area(denseStroke)
+        XCTAssertGreaterThan(denseArea, 120)
+        XCTAssertLessThan(denseArea, 260)
+    }
+
     func testCoverageIsTheAreaOfTheShape() throws {
         func area(_ body: String) throws -> Double { try alpha(createSvgImageNano(svg(body), CGSize(width: 100, height: 100), nil)).reduce(0) { $0 + Double($1) / 255 } }
         let line = { (d: String, more: String) in "<path fill=\"none\" stroke=\"#000\" stroke-width=\"10\" \(more) d=\"\(d)\"/>" }

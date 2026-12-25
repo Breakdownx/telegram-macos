@@ -26,9 +26,19 @@ extension ArraySlice where Element == UInt8 {
         return indices.first { self[$0] | 32 == word[0] | 32 && starts(word, at: $0, ignoresCase: true) }.map { $0 ..< $0 + word.count }
     }
 
+    func contains(_ word: [UInt8]) -> Bool {
+        guard let first = word.first, count >= word.count else { return false }
+        let last = endIndex - word.count
+        var index = startIndex
+        while index <= last {
+            if self[index] == first && starts(word, at: index) { return true }
+            index += 1
+        }
+        return false
+    }
+
     func contains(_ word: String) -> Bool {
-        let word = Array(word.utf8)
-        return indices.contains { starts(word, at: $0) }
+        contains(Array(word.utf8))
     }
 
     private func digits(_ index: inout Int) -> Int64 {
@@ -123,7 +133,7 @@ extension ArraySlice where Element == UInt8 {
 extension ArraySlice where Element == UInt8 {
     func pixels(fontSize: Float, from origin: Float = 0, of length: Float = 0) -> Float {
         var index = startIndex
-        let value = Float(nextNumber(&index).number), inch: Float = 96
+        let value = Float(nextValue(&index)), inch: Float = 96
         switch (byte(index), byte(index + 1)) {
         case (UInt8(ascii: "p"), UInt8(ascii: "t")): return value / 72 * inch
         case (UInt8(ascii: "p"), UInt8(ascii: "c")): return value / 6 * inch
@@ -182,7 +192,7 @@ struct SvgMatrix: Equatable {
                 place += 1
                 continue
             }
-            let value = Float(text.nextNumber(&place).number)
+            let value = Float(text.nextValue(&place))
             if values.count < limit { values.append(value) }
         }
         index = end

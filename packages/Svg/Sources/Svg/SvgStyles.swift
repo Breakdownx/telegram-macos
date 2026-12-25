@@ -17,8 +17,13 @@ final class SvgStyles {
         switch event {
         case let .start(name, attributes):
             element = name
-            (sheet, length) = ([], 0)
-            start(String(decoding: name.prefix(16), as: UTF8.self), attributes)
+            if !sheet.isEmpty { sheet.removeAll(keepingCapacity: true) }
+            length = 0
+            if name.count == 1 && name[name.startIndex] == UInt8(ascii: "g") {
+                startGroup(attributes)
+            } else if patternDepth > 0 && name.elementsEqual("rect".utf8) {
+                startRect(attributes)
+            }
         case let .text(text, isEscaped):
             guard let element, element.elementsEqual("style".utf8) else { break }
             let part = SvgMarkup.decoded(text, isEscaped: isEscaped)
@@ -33,10 +38,20 @@ final class SvgStyles {
         return true
     }
 
-    private func start(_ name: String, _ attributes: SvgMarkup.Attributes) {
+    private func startGroup(_ attributes: SvgMarkup.Attributes) {
+        if patternDepth > 0 {
+            patternDepth += 1
+            return
+        }
+        if let attr = attributes.first(where: { $0.name.elementsEqual("id".utf8) }),
+           SvgMarkup.decoded(attr.value).elementsEqual("GiftPatterns".utf8) {
+            patternDepth += 1
+        }
+    }
+
+    private func startRect(_ attributes: SvgMarkup.Attributes) {
         func value(_ name: String) -> String? { attributes.first { $0.name.elementsEqual(name.utf8) }.map { String(decoding: SvgMarkup.decoded($0.value), as: UTF8.self) } }
-        if name == "g", patternDepth > 0 || value("id") == "GiftPatterns" { patternDepth += 1 }
-        guard patternDepth > 0, name == "rect", let fill = value("fill") ?? value("style").flatMap(Self.fill),
+        guard let fill = value("fill") ?? value("style").flatMap(Self.fill),
               ["#ff00ff", "#f0f"].contains(where: { fill.range(of: $0, options: .caseInsensitive) != nil }) else { return }
         func side(_ name: String) -> Double { value(name).map { ($0 as NSString).doubleValue } ?? 0 }
         slots.append(CGRect(x: side("x"), y: side("y"), width: side("width"), height: side("height")))
@@ -61,10 +76,15 @@ final class SvgStyles {
     }
 
     func applied(to text: SvgText) -> [UInt8]? {
+        if classes.isEmpty {
+            if text.count <= (memory.limit.map { $0 / 8 } ?? (1 << 26)) || memory.allows(text: Self.units(text)) {
+                return Array(text)
+            }
+            return nil
+        }
         let mark = Array("class=\"".utf8)
         var result: [UInt8] = [], units = 0, left = Self.units(text), offset = text.startIndex
         guard memory.allows(text: left) else { return nil }
-        if classes.isEmpty { return Array(text) }
         func take(_ part: SvgText) {
             result += part
             units += Self.units(part)

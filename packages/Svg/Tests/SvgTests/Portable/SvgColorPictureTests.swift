@@ -140,6 +140,22 @@ final class SvgColorPictureTests: XCTestCase {
         try check(##"<linearGradient id="a">"## + stops + ##"</linearGradient><path d="M0 1h6" stroke="url(#a) blue" stroke-width="2"/>"##, ["BBBBBB", "BBBBBB", "......", "......"])
         let focus = try levels(radial.replacingOccurrences(of: "cx=\"5\"", with: "cx=\"5\" fx=\"2\""))
         XCTAssertEqual(focus.firstIndex(of: focus.min() ?? 0), 2)
+        let dupStart = try linear("", ##"<stop offset="0" stop-color="#000"/><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff"/>"##)
+        XCTAssertEqual(dupStart, [Int](repeating: 255, count: 10))
+        let dupTwo = try linear("", ##"<stop offset="0" stop-color="#000"/><stop offset="0" stop-color="#fff"/>"##)
+        XCTAssertEqual(dupTwo, [Int](repeating: 255, count: 10))
+        let triRadial = ##"<radialGradient id="t" cx="0.5" cy="0.5" r="0.5" fx="0.4" fy="0.4"><stop offset="0" stop-color="#fff" stop-opacity="0.9"/><stop offset="0.5" stop-color="#808080" stop-opacity="0.7"/><stop offset="1" stop-color="#000" stop-opacity="0.5"/></radialGradient><rect width="10" height="4" fill="url(#t)"/>"##
+        let triLevels = try levels(triRadial, row: 1, frame: "viewBox=\"0 0 10 4\"")
+        XCTAssertGreaterThan(triLevels[4], triLevels[0])
+        XCTAssertGreaterThan(triLevels[4], triLevels[9])
+        let maskedGrad = ##"<defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient><mask id="m"><rect width="5" height="4" fill="#fff"/><rect x="5" width="5" height="4" fill="#808080"/></mask></defs><g mask="url(#m)"><rect width="10" height="4" fill="url(#g)"/></g>"##
+        let maskedLevels = try levels(maskedGrad, row: 1, frame: "viewBox=\"0 0 10 4\"")
+        XCTAssertGreaterThan(maskedLevels[0], maskedLevels[4])
+        XCTAssertGreaterThan(maskedLevels[4], maskedLevels[9])
+        let flippedStroke = ##"<path d="M1 1 L5 1 L5 3" fill="none" stroke="red" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="matrix(1 0 0 -1 0 4)"/>"##
+        let flipped = try colors(SvgColorPicture(file(flippedStroke))?.image(scale: 1))
+        XCTAssertEqual(flipped[3][2], "ff0000ff")
+        XCTAssertEqual(flipped[0][0], "00000000")
     }
 
     func testNothingOutsideOfTheFileIsLoaded() throws {

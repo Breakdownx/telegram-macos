@@ -2,7 +2,7 @@ import Foundation
 
 struct SvgPen {
     enum Step {
-        case none, move(Float, Float), line(Float, Float), curves([Float])
+        case none, move(Float, Float), line(Float, Float), curve(Float, Float, Float, Float, Float, Float), curves([Float])
     }
 
     private(set) var x: Float = 0, y: Float = 0
@@ -81,7 +81,7 @@ struct SvgPen {
     private mutating func curve(_ a: (Float, Float), _ b: (Float, Float), to end: (Float, Float)) -> Step {
         (controlX, controlY) = b
         (x, y) = end
-        return .curves([a.0, a.1, b.0, b.1, x, y])
+        return .curve(a.0, a.1, b.0, b.1, x, y)
     }
 
     private mutating func quadratic(_ control: (Float, Float), to end: (Float, Float)) -> Step {
@@ -90,7 +90,7 @@ struct SvgPen {
         let second = (end.0 + part * (control.0 - end.0), end.1 + part * (control.1 - end.1))
         (controlX, controlY) = control
         (x, y) = end
-        return .curves([first.0, first.1, second.0, second.1, x, y])
+        return .curve(first.0, first.1, second.0, second.1, x, y)
     }
 
     private mutating func arc(to end: (Float, Float)) -> Step {

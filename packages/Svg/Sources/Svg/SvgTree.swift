@@ -108,13 +108,16 @@ struct SvgTree {
         return result + urgent
     }
 
+    private static let commentOpen = Array("/*".utf8), commentClose = Array("*/".utf8)
+
     private static func withoutComments(_ text: [UInt8]) -> [UInt8] {
-        let open = Array("/*".utf8), close = Array("*/".utf8)
+        guard text.contains(UInt8(ascii: "/")) else { return text }
         var result: [UInt8] = [], index = 0
+        result.reserveCapacity(text.count)
         while index < text.count {
-            if text[...].starts(open, at: index) {
+            if text[...].starts(Self.commentOpen, at: index) {
                 index += 2
-                while index < text.count, !text[...].starts(close, at: index) { index += 1 }
+                while index < text.count, !text[...].starts(Self.commentClose, at: index) { index += 1 }
                 index += 2
             } else {
                 result.append(text[index])

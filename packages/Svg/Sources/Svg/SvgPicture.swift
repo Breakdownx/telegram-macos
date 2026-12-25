@@ -22,11 +22,34 @@ struct SvgPicture {
     init?(_ data: Data, hidesSlots: Bool = false, needsSlots: Bool = false) {
         let memory = SvgWorkingMemory.ofPicture
         var bytes = [UInt8](data)
-        guard let styles = SvgStyles(bytes, memory: memory), !needsSlots || !styles.slots.isEmpty, let text = String(data: data, encoding: .utf8) else { return nil }
+        guard let styles = SvgStyles(bytes, memory: memory), !needsSlots || !styles.slots.isEmpty else { return nil }
         slots = styles.slots
-        neatSlot = max(0, min(slots.count - 1, slots.count / 2 + (text as NSString).hash % 5 - 2))
+        if !slots.isEmpty {
+            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            neatSlot = max(0, min(slots.count - 1, slots.count / 2 + (text as NSString).hash % 5 - 2))
+        } else {
+            var isAscii = true
+            for byte in bytes {
+                if byte >= 128 {
+                    isAscii = false
+                    break
+                }
+            }
+            if !isAscii && String(data: data, encoding: .utf8) == nil { return nil }
+            neatSlot = 0
+        }
         if hidesSlots { Self.hideSlots(&bytes) }
-        guard let styled = needsSlots ? bytes : styles.applied(to: bytes[...]), memory.allows(text: needsSlots ? bytes.count : 0) else { return nil }
+        let styled: [UInt8]
+        if needsSlots {
+            guard memory.allows(text: bytes.count) else { return nil }
+            styled = bytes
+        } else if styles.classes.isEmpty {
+            guard bytes.count <= (memory.limit.map { $0 / 8 } ?? (1 << 26)) || styles.applied(to: bytes[...]) != nil else { return nil }
+            styled = bytes
+        } else {
+            guard let rewritten = styles.applied(to: bytes[...]) else { return nil }
+            styled = rewritten
+        }
         let document = SvgDocument(styled, limit: memory.limit.map { $0 / 2 })
         memory.isExceeded = memory.isExceeded || document.memory.isExceeded
         guard !memory.isExceeded, document.width >= 1, document.height >= 1 else { return nil }

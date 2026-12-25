@@ -261,9 +261,11 @@ extension SvgDocument {
 
     private var diagonal: Float { (view.width * view.width + view.height * view.height).squareRoot() / Float(2).squareRoot() }
 
+    private static let urlPrefix = Array("url(".utf8)
+
     private static func paint(_ value: SvgText) -> Paint {
         if value.elementsEqual("none".utf8) { return .none }
-        guard value.starts(Array("url(".utf8), at: value.startIndex) else { return .color }
+        guard value.starts(Self.urlPrefix, at: value.startIndex) else { return .color }
         var start = value.startIndex + 4
         if value.byte(start) == UInt8(ascii: "#") { start += 1 }
         return .gradient(value[start...].prefix { $0 != UInt8(ascii: ")") }.prefix(63))
@@ -441,6 +443,7 @@ extension SvgDocument {
         case .none: return
         case let .move(x, y): move(x, y)
         case let .line(x, y): line(to: x, y)
+        case let .curve(x1, y1, x2, y2, x, y): curve(x1, y1, x2, y2, x, y)
         case let .curves(values): for i in stride(from: 0, to: values.count, by: 6) { curve(values[i], values[i + 1], values[i + 2], values[i + 3], values[i + 4], values[i + 5]) }
         }
         if isStrict, points.count > 2 { joints.append(Int32(points.count / 2 - 1)) }

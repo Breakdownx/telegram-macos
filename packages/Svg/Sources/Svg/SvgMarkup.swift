@@ -6,6 +6,15 @@ struct SvgMarkup {
     }
 
     private static let depth = 256
+    private static let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+    private static let cdataEnd = Array("]]>".utf8)
+    private static let piEnd = Array("?>".utf8)
+    private static let commentStart = Array("!--".utf8)
+    private static let commentEnd = Array("--".utf8)
+    private static let cdataStart = Array("![CDATA[".utf8)
+    private static let doctypeStart = Array("!DOCTYPE".utf8)
+    private static let systemWord = Array("SYSTEM".utf8)
+    private static let publicWord = Array("PUBLIC".utf8)
 
     private let bytes: SvgText
     private var index: Int
@@ -15,13 +24,22 @@ struct SvgMarkup {
     private init(_ bytes: SvgText) { (self.bytes, index) = (bytes, bytes.startIndex) }
 
     static func read(_ bytes: [UInt8], _ visit: (Event) -> Bool) -> Bool {
-        let isMarked = bytes.starts(with: [0xEF, 0xBB, 0xBF])
+        let isMarked = bytes.starts(with: Self.bom)
         var reader = SvgMarkup(bytes[(isMarked ? 3 : 0)...])
         return reader.read(visit)
     }
 
     static func decoded(_ text: SvgText, isEscaped: Bool = true) -> [UInt8] {
+        var needsDecode = false
+        for byte in text {
+            if byte == 13 || (isEscaped && byte == UInt8(ascii: "&")) {
+                needsDecode = true
+                break
+            }
+        }
+        guard needsDecode else { return Array(text) }
         var result: [UInt8] = [], index = text.startIndex
+        result.reserveCapacity(text.count)
         while index < text.endIndex {
             if text[index] == 13 {
                 result.append(10)
@@ -59,7 +77,7 @@ struct SvgMarkup {
                 let start = index
                 index = bytes[index...].firstIndex(of: UInt8(ascii: "<")) ?? bytes.endIndex
                 let text = bytes[start ..< index]
-                guard open.isEmpty ? text.allSatisfy(Self.isSpace) : !text.contains("]]>") && isReadable(text) && visit(.text(text, isEscaped: true)) else { return false }
+                guard open.isEmpty ? text.allSatisfy(Self.isSpace) : !text.contains(Self.cdataEnd) && isReadable(text) && visit(.text(text, isEscaped: true)) else { return false }
                 continue
             }
             index += 1
@@ -68,7 +86,7 @@ struct SvgMarkup {
                 let isFirst = index == bytes.startIndex + 1
                 index += 1
                 let target = name()
-                guard !target.isEmpty, Self.isSpace(bytes.byte(index)) || bytes.starts(Array("?>".utf8), at: index), let content = skip(past: "?>"), isPlain(content) else { return false }
+                guard !target.isEmpty, Self.isSpace(bytes.byte(index)) || bytes.starts(Self.piEnd, at: index), let content = skip(past: Self.piEnd), isPlain(content) else { return false }
                 if String(decoding: target.prefix(4), as: UTF8.self).lowercased() == "xml" {
                     guard isFirst, target.elementsEqual("xml".utf8), Self.isDeclaration(content) else { return false }
                 }
@@ -92,7 +110,8 @@ struct SvgMarkup {
         let name = name()
         guard !name.isEmpty, !(hasRoot && open.isEmpty), open.count <= Self.depth else { return false }
         hasRoot = true
-        var attributes: Attributes = [], names = Set<SvgText>()
+        var attributes: Attributes = []
+        var names: Set<SvgText>?
         while index < bytes.endIndex {
             let hasSpace = space(), byte = bytes.byte(index)
             if byte == UInt8(ascii: ">") || byte == UInt8(ascii: "/") {
@@ -103,33 +122,49 @@ struct SvgMarkup {
                 return true
             }
             let attribute = self.name()
-            guard hasSpace, !attribute.isEmpty, let value = value(), names.insert(attribute).inserted, !value.contains(UInt8(ascii: "<")), isReadable(value) else { return false }
+            guard hasSpace, !attribute.isEmpty, let value = value() else { return false }
+            if names != nil {
+                guard names!.insert(attribute).inserted else { return false }
+            } else if attributes.count < 16 {
+                for existing in attributes {
+                    if existing.name == attribute { return false }
+                }
+            } else {
+                var set = Set<SvgText>(minimumCapacity: attributes.count + 1)
+                for existing in attributes { set.insert(existing.name) }
+                guard set.insert(attribute).inserted else { return false }
+                names = set
+            }
+            guard isReadableAttribute(value) else { return false }
             attributes.append((attribute, value))
         }
         return false
     }
 
     private mutating func declaration(_ visit: (Event) -> Bool) -> Bool {
-        if bytes.starts(Array("!--".utf8), at: index) {
+        if bytes.starts(Self.commentStart, at: index) {
             index += 3
-            guard let comment = skip(past: "--"), bytes.byte(index) == UInt8(ascii: ">") else { return false }
+            guard let comment = skip(past: Self.commentEnd), bytes.byte(index) == UInt8(ascii: ">") else { return false }
             index += 1
             return isPlain(comment)
         }
-        if bytes.starts(Array("![CDATA[".utf8), at: index) {
+        if bytes.starts(Self.cdataStart, at: index) {
             index += 8
-            guard !open.isEmpty, let text = skip(past: "]]>") else { return false }
+            guard !open.isEmpty, let text = skip(past: Self.cdataEnd) else { return false }
             return isPlain(text) && visit(.text(text, isEscaped: false))
         }
-        guard bytes.starts(Array("!DOCTYPE".utf8), at: index), !hasRoot, !hasDoctype else { return false }
+        guard bytes.starts(Self.doctypeStart, at: index), !hasRoot, !hasDoctype else { return false }
         hasDoctype = true
         index += 8
         guard space(), !name().isEmpty else { return false }
-        if space(), let literals = [("SYSTEM", 1), ("PUBLIC", 2)].first(where: { bytes.starts(Array($0.0.utf8), at: index) })?.1 {
-            knowsEntities = true
-            index += 6
-            for _ in 0 ..< literals { guard space(), quoted() != nil else { return false } }
-            space()
+        if space() {
+            let literals = bytes.starts(Self.systemWord, at: index) ? 1 : bytes.starts(Self.publicWord, at: index) ? 2 : 0
+            if literals > 0 {
+                knowsEntities = true
+                index += 6
+                for _ in 0 ..< literals { guard space(), quoted() != nil else { return false } }
+                space()
+            }
         }
         if bytes.byte(index) == UInt8(ascii: "[") {
             knowsEntities = true
@@ -176,10 +211,10 @@ struct SvgMarkup {
         return bytes[(index + 1) ..< end]
     }
 
-    private mutating func skip(past mark: String) -> SvgText? {
-        let mark = Array(mark.utf8), start = index
+    private mutating func skip(past mark: [UInt8]) -> SvgText? {
+        let start = index, first = mark[0]
         while index < bytes.endIndex {
-            if bytes.starts(mark, at: index) {
+            if bytes[index] == first && bytes.starts(mark, at: index) {
                 defer { index += mark.count }
                 return bytes[start ..< index]
             }
@@ -211,13 +246,35 @@ struct SvgMarkup {
     private func isPlain(_ text: SvgText) -> Bool { text.allSatisfy { $0 >= 32 || Self.isSpace($0) } }
 
     private func isReadable(_ text: SvgText) -> Bool {
-        guard isPlain(text) else { return false }
         var index = text.startIndex
-        while let start = text[index...].firstIndex(of: UInt8(ascii: "&")) {
-            guard let end = text[start...].prefix(64).firstIndex(of: UInt8(ascii: ";")) else { return false }
-            let name = text[(start + 1) ..< end]
-            guard Self.reference(name) != nil || knowsEntities && !name.isEmpty && name.indices.allSatisfy({ Self.isName(name[$0], isFirst: $0 == name.startIndex) }) else { return false }
-            index = end + 1
+        while index < text.endIndex {
+            let byte = text[index]
+            if byte < 32 && !Self.isSpace(byte) { return false }
+            if byte == UInt8(ascii: "&") {
+                guard let end = text[index...].prefix(64).firstIndex(of: UInt8(ascii: ";")) else { return false }
+                let name = text[(index + 1) ..< end]
+                guard Self.reference(name) != nil || knowsEntities && !name.isEmpty && name.indices.allSatisfy({ Self.isName(name[$0], isFirst: $0 == name.startIndex) }) else { return false }
+                index = end + 1
+                continue
+            }
+            index += 1
+        }
+        return true
+    }
+
+    private func isReadableAttribute(_ text: SvgText) -> Bool {
+        var index = text.startIndex
+        while index < text.endIndex {
+            let byte = text[index]
+            if byte == UInt8(ascii: "<") || (byte < 32 && !Self.isSpace(byte)) { return false }
+            if byte == UInt8(ascii: "&") {
+                guard let end = text[index...].prefix(64).firstIndex(of: UInt8(ascii: ";")) else { return false }
+                let name = text[(index + 1) ..< end]
+                guard Self.reference(name) != nil || knowsEntities && !name.isEmpty && name.indices.allSatisfy({ Self.isName(name[$0], isFirst: $0 == name.startIndex) }) else { return false }
+                index = end + 1
+                continue
+            }
+            index += 1
         }
         return true
     }
